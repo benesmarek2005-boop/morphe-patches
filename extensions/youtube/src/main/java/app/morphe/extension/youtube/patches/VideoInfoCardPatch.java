@@ -16,8 +16,11 @@ import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.icu.text.CompactDecimalFormat;
 import android.net.Uri;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
+import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -269,11 +272,11 @@ public final class VideoInfoCardPatch {
             final int secondary = (foreground & 0x00FFFFFF) | 0xA0000000;
 
             LinearLayout numbers = new LinearLayout(activity);
-            views = text(19, foreground, true);
-            TextView viewsLabel = text(12.5f, secondary, false);
+            views = text(18, foreground, true);
+            TextView viewsLabel = text(12, secondary, false);
             viewsLabel.setText(isCzech() ? "Zobrazení" : str("morphe_video_info_card_views"));
-            year = text(19, foreground, true);
-            day = text(12.5f, secondary, false);
+            year = text(18, foreground, true);
+            day = text(12, secondary, false);
             numbers.addView(column(views, viewsLabel), new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             numbers.addView(column(year, day), new LinearLayout.LayoutParams(
@@ -282,7 +285,7 @@ public final class VideoInfoCardPatch {
 
             LinearLayout channel = new LinearLayout(activity);
             channel.setGravity(Gravity.CENTER_VERTICAL);
-            channel.setPadding(Dim.dp(16), Dim.dp(24), Dim.dp(16), Dim.dp(8));
+            channel.setPadding(Dim.dp(16), Dim.dp(32), Dim.dp(16), Dim.dp(8));
 
             avatar = new ImageView(activity);
             avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -296,7 +299,7 @@ public final class VideoInfoCardPatch {
             channel.addView(avatar, new LinearLayout.LayoutParams(Dim.dp(36), Dim.dp(36)));
 
             name = text(18, foreground, true);
-            subscribers = text(12.5f, secondary, false);
+            subscribers = text(12, secondary, false);
             LinearLayout labels = column(name, subscribers);
             labels.setGravity(Gravity.START);
             labels.setPadding(Dim.dp(12), 0, 0, 0);
@@ -347,7 +350,7 @@ public final class VideoInfoCardPatch {
                     locale, CompactDecimalFormat.CompactStyle.SHORT);
             subscriberNumber.setMaximumSignificantDigits(3);
 
-            views.setText(info.views() < 0 ? "–" : compact.format(info.views()));
+            views.setText(info.views() < 0 ? "–" : compact.format(truncate(info.views())));
 
             LocalDate date = info.date();
             if (date == null) {
@@ -363,7 +366,10 @@ public final class VideoInfoCardPatch {
                 day.setText(thisYear ? yearText : dayText);
             }
 
-            name.setText(info.channelName() + "  ›");
+            SpannableString channelName = new SpannableString(info.channelName() + "  ›");
+            channelName.setSpan(new ForegroundColorSpan(subscribers.getCurrentTextColor()),
+                    channelName.length() - 1, channelName.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            name.setText(channelName);
             subscribers.setText(info.subscribers() < 0 ? ""
                     
                     : isCzech() ? subscriberNumber.format(info.subscribers()) + " odběratelů"
@@ -465,6 +471,25 @@ public final class VideoInfoCardPatch {
             Logger.printException(() -> "Video info request failed: " + videoId, ex);
         }
         return null;
+    }
+
+    /**
+     * YouTube cuts off the digits that do not fit, such as 6,850,000 shown as "6.8M",
+     * while the number format rounds them to "6.9M".
+     *
+     * @return The count with only the digits that the short format shows.
+     */
+    private static long truncate(long count) {
+        long unit = 1;
+        while (count / unit >= 1_000) {
+            unit *= 1_000;
+        }
+        if (unit == 1) {
+            return count;
+        }
+        // One decimal below ten, such as "6.8M", otherwise none, such as "83K".
+        final long step = count / unit < 10 ? unit / 10 : unit;
+        return count - count % step;
     }
 
     /**
