@@ -1,0 +1,475 @@
+/*
+ * Modification of Morphe Patches, not part of the original project.
+ * See the included NOTICE file for GPLv3 Section 7 terms.
+ */
+
+package app.morphe.extension.youtube.patches;
+
+import static app.morphe.extension.shared.StringRef.str;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Outline;
+import android.graphics.Typeface;
+import android.icu.text.CompactDecimalFormat;
+import android.net.Uri;
+import android.text.TextUtils;
+import android.text.format.DateFormat;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.view.ViewTreeObserver;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.annotation.Nullable;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Date;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.ResourceType;
+import app.morphe.extension.shared.ResourceUtils;
+import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.requests.Route;
+import app.morphe.extension.shared.theme.ThemeUtils;
+import app.morphe.extension.shared.ui.Dim;
+import app.morphe.extension.youtube.patches.utils.requests.ChannelSearchRoutes;
+import app.morphe.extension.youtube.settings.Settings;
+import app.morphe.extension.youtube.shared.EngagementPanel;
+import app.morphe.extension.youtube.shared.PlayerType;
+
+/**
+ * Shows the view count, upload date and channel of the video below the portrait player,
+ * without opening the video description.
+ */
+@SuppressWarnings("unused")
+public final class VideoInfoCardPatch {
+
+    private record Info(long views, @Nullable LocalDate date, String channelName,
+                        String channelId, long subscribers, @Nullable Bitmap avatar) {
+    }
+
+    private static final Route.CompiledRoute GET_WATCH_PAGE = new Route(
+            Route.Method.POST,
+            "next" +
+                    "?prettyPrint=false" +
+                    "&fields=contents.twoColumnWatchNextResults.results.results.contents" +
+                    ".videoPrimaryInfoRenderer.viewCount" +
+                    ",contents.twoColumnWatchNextResults.results.results.contents" +
+                    ".videoPrimaryInfoRenderer.dateText" +
+                    ",contents.twoColumnWatchNextResults.results.results.contents" +
+                    ".videoSecondaryInfoRenderer.owner"
+    ).compile();
+
+    /**
+     * The request is made in English, so these match regardless of the language of the app.
+     */
+    private static final Pattern DATE_PATTERN = Pattern.compile("[A-Z][a-z]{2} \\d{1,2}, \\d{4}");
+    private static final Pattern COUNT_PATTERN = Pattern.compile("([\\d.]+)\\s*([KMB]?)");
+
+    private static final Map<String, Info> cache = Utils.createSizeRestrictedMap(50);
+
+    /**
+     * Injection point.
+     */
+    public static void onMainActivityCreate(Activity activity) {
+        try {
+            if (!Settings.VIDEO_INFO_CARD.get()) {
+                return;
+            }
+            View decor = activity.getWindow().getDecorView();
+            Card card = new Card(activity);
+            decor.getViewTreeObserver().addOnPreDrawListener(card);
+        } catch (Exception ex) {
+            Logger.printException(() -> "onMainActivityCreate failure", ex);
+        }
+    }
+
+    private static final class Card implements ViewTreeObserver.OnPreDrawListener {
+        private final Activity activity;
+
+        private LinearLayout layout;
+        private TextView views;
+        private TextView year;
+        private TextView day;
+        private TextView name;
+        private TextView subscribers;
+        private ImageView avatar;
+        private View player;
+
+        /** Video that was last requested. */
+        private String requestedId = "";
+        /** Video that the card currently shows. */
+        private String shownId = "";
+
+        Card(Activity activity) {
+            this.activity = activity;
+        }
+
+        @Override
+        public boolean onPreDraw() {
+            try {
+                update();
+            } catch (Exception ex) {
+                Logger.printException(() -> "Video info card failure", ex);
+            }
+            return true;
+        }
+
+        private void update() {
+            String videoId = VideoInformation.getVideoId();
+            if (!isWatchPageVisible() || videoId.isEmpty()) {
+                hide();
+                return;
+            }
+
+            if (!videoId.equals(requestedId)) {
+                requestedId = videoId;
+                fetch(videoId);
+            }
+
+            Info info = cache.get(videoId);
+            FrameLayout root = activity.findViewById(android.R.id.content);
+            View playerView = findPlayer();
+            if (info == null || root == null || playerView == null) {
+                hide();
+                return;
+            }
+
+            if (layout == null) {
+                createLayout();
+            }
+            if (layout.getParent() != root) {
+                if (layout.getParent() instanceof ViewGroup parent) {
+                    parent.removeView(layout);
+                }
+                root.addView(layout, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+            }
+            if (!videoId.equals(shownId)) {
+                bind(info);
+                shownId = videoId;
+            }
+
+            int[] playerLocation = new int[2];
+            int[] rootLocation = new int[2];
+            playerView.getLocationInWindow(playerLocation);
+            root.getLocationInWindow(rootLocation);
+            float top = playerLocation[1] - rootLocation[1] + playerView.getHeight()
+                    + Dim.dp(Settings.VIDEO_INFO_CARD_OFFSET.get());
+            if (layout.getTranslationY() != top) {
+                layout.setTranslationY(top);
+            }
+            if (layout.getVisibility() != View.VISIBLE) {
+                layout.setVisibility(View.VISIBLE);
+            }
+        }
+
+        private boolean isWatchPageVisible() {
+            return PlayerType.getCurrent() == PlayerType.WATCH_WHILE_MAXIMIZED
+                    && activity.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT
+                    && !activity.isInPictureInPictureMode()
+                    // The description and other panels cover the same area.
+                    && EngagementPanel.getLastOpenedPanelId() == null;
+        }
+
+        private void hide() {
+            if (layout != null && layout.getVisibility() != View.GONE) {
+                layout.setVisibility(View.GONE);
+            }
+        }
+
+        @Nullable
+        private View findPlayer() {
+            if (player == null || !player.isAttachedToWindow() || player.getHeight() == 0) {
+                player = activity.findViewById(
+                        ResourceUtils.getIdentifier(ResourceType.ID, "player_view"));
+            }
+            return player == null || player.getHeight() == 0 ? null : player;
+        }
+
+        private void fetch(String videoId) {
+            if (cache.containsKey(videoId)) {
+                return;
+            }
+            Utils.runOnBackgroundThread(() -> {
+                Info info = request(videoId);
+                if (info == null) {
+                    return;
+                }
+                Utils.runOnMainThread(() -> {
+                    cache.put(videoId, info);
+                    // Draws again, which shows the card.
+                    activity.getWindow().getDecorView().invalidate();
+                });
+            });
+        }
+
+        private void createLayout() {
+            layout = new LinearLayout(activity);
+            layout.setOrientation(LinearLayout.VERTICAL);
+
+            final int foreground = ThemeUtils.getAppForegroundColor();
+            final int secondary = (foreground & 0x00FFFFFF) | 0xA0000000;
+
+            LinearLayout numbers = new LinearLayout(activity);
+            views = text(20, foreground, true);
+            TextView viewsLabel = text(13, secondary, false);
+            viewsLabel.setText(str("morphe_video_info_card_views"));
+            year = text(20, foreground, true);
+            day = text(13, secondary, false);
+            numbers.addView(column(views, viewsLabel), new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            numbers.addView(column(year, day), new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            layout.addView(numbers);
+
+            LinearLayout channel = new LinearLayout(activity);
+            channel.setGravity(Gravity.CENTER_VERTICAL);
+            channel.setPadding(Dim.dp(16), Dim.dp(24), Dim.dp(16), Dim.dp(8));
+
+            avatar = new ImageView(activity);
+            avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            avatar.setClipToOutline(true);
+            avatar.setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    outline.setOval(0, 0, view.getWidth(), view.getHeight());
+                }
+            });
+            channel.addView(avatar, new LinearLayout.LayoutParams(Dim.dp(36), Dim.dp(36)));
+
+            name = text(19, foreground, true);
+            subscribers = text(13, secondary, false);
+            LinearLayout labels = column(name, subscribers);
+            labels.setGravity(Gravity.START);
+            labels.setPadding(Dim.dp(12), 0, 0, 0);
+            channel.addView(labels);
+
+            channel.setOnClickListener(view -> openChannel());
+            layout.addView(channel);
+        }
+
+        private TextView text(float sizeSp, int color, boolean bold) {
+            TextView view = new TextView(activity);
+            view.setTextSize(sizeSp);
+            view.setTextColor(color);
+            view.setSingleLine(true);
+            view.setEllipsize(TextUtils.TruncateAt.END);
+            if (bold) {
+                view.setTypeface(Typeface.DEFAULT_BOLD);
+            }
+            return view;
+        }
+
+        private LinearLayout column(TextView first, TextView second) {
+            LinearLayout column = new LinearLayout(activity);
+            column.setOrientation(LinearLayout.VERTICAL);
+            column.setGravity(Gravity.CENTER_HORIZONTAL);
+            column.addView(first);
+            column.addView(second);
+            return column;
+        }
+
+        private void bind(Info info) {
+            Locale locale = activity.getResources().getConfiguration().getLocales().get(0);
+            CompactDecimalFormat compact = CompactDecimalFormat.getInstance(
+                    locale, CompactDecimalFormat.CompactStyle.SHORT);
+
+            views.setText(info.views() < 0 ? "–" : compact.format(info.views()));
+
+            LocalDate date = info.date();
+            if (date == null) {
+                year.setText("–");
+                day.setText("");
+            } else {
+                Date value = Date.from(date.atStartOfDay(ZoneId.systemDefault()).toInstant());
+                year.setText(String.valueOf(date.getYear()));
+                day.setText(DateFormat.format(DateFormat.getBestDateTimePattern(locale, "dM"), value));
+            }
+
+            name.setText(info.channelName() + "  ›");
+            subscribers.setText(info.subscribers() < 0 ? ""
+                    : str("morphe_video_info_card_subscribers", compact.format(info.subscribers())));
+            avatar.setImageBitmap(info.avatar());
+            avatar.setTag(info.channelId());
+        }
+
+        private void openChannel() {
+            try {
+                if (!(avatar.getTag() instanceof String channelId) || channelId.isEmpty()) {
+                    return;
+                }
+                Intent intent = new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://www.youtube.com/channel/" + channelId));
+                intent.setPackage(activity.getPackageName());
+                activity.startActivity(intent);
+            } catch (Exception ex) {
+                Logger.printException(() -> "openChannel failure", ex);
+            }
+        }
+    }
+
+    @Nullable
+    private static Info request(String videoId) {
+        try {
+            JSONObject json = ChannelSearchRoutes.fetch(GET_WATCH_PAGE,
+                    ChannelSearchRoutes.createWebVideoBody(videoId, Locale.US));
+            if (json == null) {
+                return null;
+            }
+
+            JSONArray contents = json.getJSONObject("contents")
+                    .getJSONObject("twoColumnWatchNextResults")
+                    .getJSONObject("results")
+                    .getJSONObject("results")
+                    .getJSONArray("contents");
+
+            JSONObject primary = null;
+            JSONObject owner = null;
+            for (int i = 0; i < contents.length(); i++) {
+                JSONObject item = contents.getJSONObject(i);
+                JSONObject renderer = item.optJSONObject("videoPrimaryInfoRenderer");
+                if (renderer != null) {
+                    primary = renderer;
+                }
+                renderer = item.optJSONObject("videoSecondaryInfoRenderer");
+                if (renderer != null) {
+                    owner = renderer.getJSONObject("owner").getJSONObject("videoOwnerRenderer");
+                }
+            }
+            if (primary == null || owner == null) {
+                Logger.printDebug(() -> "Video info not found: " + videoId);
+                return null;
+            }
+
+            long views = -1;
+            JSONObject viewCount = primary.optJSONObject("viewCount");
+            if (viewCount != null) {
+                JSONObject renderer = viewCount.optJSONObject("videoViewCountRenderer");
+                if (renderer != null) {
+                    // Digits only, such as "23,456,789 views".
+                    String digits = text(renderer.optJSONObject("viewCount")).replaceAll("\\D", "");
+                    if (!digits.isEmpty()) {
+                        views = Long.parseLong(digits);
+                    }
+                }
+            }
+
+            LocalDate date = null;
+            Matcher matcher = DATE_PATTERN.matcher(text(primary.optJSONObject("dateText")));
+            if (matcher.find()) {
+                date = LocalDate.parse(matcher.group(),
+                        DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US));
+            }
+
+            String channelId = "";
+            JSONObject endpoint = owner.optJSONObject("navigationEndpoint");
+            if (endpoint != null) {
+                JSONObject browse = endpoint.optJSONObject("browseEndpoint");
+                if (browse != null) {
+                    channelId = browse.optString("browseId");
+                }
+            }
+
+            String name = text(owner.optJSONObject("title"));
+            if (name.isEmpty()) {
+                // Videos with several channels.
+                JSONObject attributed = owner.optJSONObject("attributedTitle");
+                if (attributed != null) {
+                    name = attributed.optString("content");
+                }
+            }
+
+            return new Info(views, date, name, channelId,
+                    parseCount(text(owner.optJSONObject("subscriberCountText"))),
+                    loadAvatar(owner.optJSONObject("thumbnail")));
+        } catch (Exception ex) {
+            Logger.printException(() -> "Video info request failed: " + videoId, ex);
+        }
+        return null;
+    }
+
+    /**
+     * @return The text of a "simpleText" or "runs" object, or an empty string.
+     */
+    private static String text(@Nullable JSONObject object) {
+        if (object == null) {
+            return "";
+        }
+        JSONArray runs = object.optJSONArray("runs");
+        if (runs == null) {
+            return object.optString("simpleText");
+        }
+        StringBuilder builder = new StringBuilder();
+        for (int i = 0; i < runs.length(); i++) {
+            JSONObject run = runs.optJSONObject(i);
+            if (run != null) {
+                builder.append(run.optString("text"));
+            }
+        }
+        return builder.toString();
+    }
+
+    /**
+     * @return The number of a text such as "167K subscribers", or -1 if not known.
+     */
+    private static long parseCount(String text) {
+        Matcher matcher = COUNT_PATTERN.matcher(text);
+        if (!matcher.find()) {
+            return -1;
+        }
+        double number = Double.parseDouble(matcher.group(1));
+        String suffix = matcher.group(2);
+        if ("K".equals(suffix)) {
+            number *= 1_000;
+        } else if ("M".equals(suffix)) {
+            number *= 1_000_000;
+        } else if ("B".equals(suffix)) {
+            number *= 1_000_000_000;
+        }
+        return Math.round(number);
+    }
+
+    @Nullable
+    private static Bitmap loadAvatar(@Nullable JSONObject thumbnail) {
+        try {
+            if (thumbnail == null) {
+                return null;
+            }
+            JSONArray thumbnails = thumbnail.getJSONArray("thumbnails");
+            String url = thumbnails.getJSONObject(thumbnails.length() - 1).getString("url");
+            if (url.startsWith("//")) {
+                url = "https:" + url;
+            }
+            HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(10_000);
+            try (InputStream stream = connection.getInputStream()) {
+                return BitmapFactory.decodeStream(stream);
+            }
+        } catch (Exception ex) {
+            Logger.printInfo(() -> "Could not load the channel avatar", ex);
+            return null;
+        }
+    }
+}

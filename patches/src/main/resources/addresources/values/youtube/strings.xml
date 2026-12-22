@@ -3074,4 +3074,10 @@ Tap here to open OpenRouter.ai"</string>
     <string name="morphe_youtube_builtin_search_history_title">Search history</string>
     <string name="morphe_youtube_builtin_search_history_path">Settings > History &amp; privacy > Pause / Clear search history</string>
     <string name="morphe_youtube_builtin_search_history_does">Pauses or clears your search history</string>
+    <string name="morphe_video_info_card_title">Video info card</string>
+    <string name="morphe_video_info_card_summary">Shows views, upload date and channel below the portrait player</string>
+    <string name="morphe_video_info_card_offset_title">Video info card position</string>
+    <string name="morphe_video_info_card_offset_summary">Distance from the bottom of the player in dp</string>
+    <string name="morphe_video_info_card_views">Views</string>
+    <string name="morphe_video_info_card_subscribers">%s subscribers</string>
 </resources>

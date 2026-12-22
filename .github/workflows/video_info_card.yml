@@ -1,0 +1,25 @@
+name: Build video info card
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: chmod +x gradlew
+      - run: ./gradlew :patches:buildAndroid -PpatchesName="Video Info Card Build" --no-daemon
+      - uses: actions/upload-artifact@v7
+        with:
+          name: patches
+          path: patches/build/libs/*.mpp
