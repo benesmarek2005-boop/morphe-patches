@@ -40,7 +40,7 @@ val videoInfoCardPatch = patch(
     execute {
         PreferenceScreen.PLAYER.addPreferences(
             SwitchPreference("morphe_video_info_card", summary = true),
-            TextPreference("morphe_video_info_card_offset", inputType = InputType.NUMBER),
+            TextPreference("morphe_video_info_card_spacing", inputType = InputType.NUMBER),
         )
 
         YouTubeActivityOnCreateFingerprint.method.addInstruction(

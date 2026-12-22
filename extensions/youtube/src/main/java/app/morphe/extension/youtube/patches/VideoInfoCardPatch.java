@@ -68,6 +68,11 @@ public final class VideoInfoCardPatch {
                         String channelId, long subscribers, @Nullable Bitmap avatar) {
     }
 
+    /** Rows that end further below the player than this are not part of the title and buttons. */
+    private static final int ROWS_MAX_HEIGHT_DP = 200;
+    /** Used if the rows are not found. */
+    private static final int ROWS_FALLBACK_HEIGHT_DP = 120;
+
     private static final Route.CompiledRoute GET_WATCH_PAGE = new Route(
             Route.Method.POST,
             "next" +
@@ -170,18 +175,50 @@ public final class VideoInfoCardPatch {
                 shownId = videoId;
             }
 
-            int[] playerLocation = new int[2];
-            int[] rootLocation = new int[2];
-            playerView.getLocationInWindow(playerLocation);
-            root.getLocationInWindow(rootLocation);
-            float top = playerLocation[1] - rootLocation[1] + playerView.getHeight()
-                    + Dim.dp(Settings.VIDEO_INFO_CARD_OFFSET.get());
+            float top = contentBottom(playerView) - rootTop(root)
+                    + Dim.dp(Settings.VIDEO_INFO_CARD_SPACING.get());
             if (layout.getTranslationY() != top) {
                 layout.setTranslationY(top);
             }
             if (layout.getVisibility() != View.VISIBLE) {
                 layout.setVisibility(View.VISIBLE);
             }
+        }
+
+        /**
+         * @return The bottom, in the window, of the rows of the watch page directly below the player,
+         *         such as the title and the action buttons. Which of them are shown depends on the
+         *         components the user hides.
+         */
+        private int contentBottom(View playerView) {
+            int[] location = new int[2];
+            playerView.getLocationInWindow(location);
+            final int playerBottom = location[1] + playerView.getHeight();
+            final int limit = playerBottom + Dim.dp(ROWS_MAX_HEIGHT_DP);
+            int bottom = 0;
+
+            if (activity.findViewById(ResourceUtils.getIdentifier(ResourceType.ID, "watch_list"))
+                    instanceof ViewGroup list) {
+                for (int i = 0, count = list.getChildCount(); i < count; i++) {
+                    View row = list.getChildAt(i);
+                    if (row.getVisibility() != View.VISIBLE || row.getHeight() == 0) {
+                        continue;
+                    }
+                    row.getLocationInWindow(location);
+                    final int rowBottom = location[1] + row.getHeight();
+                    if (rowBottom > bottom && rowBottom <= limit) {
+                        bottom = rowBottom;
+                    }
+                }
+            }
+
+            return bottom > playerBottom ? bottom : playerBottom + Dim.dp(ROWS_FALLBACK_HEIGHT_DP);
+        }
+
+        private int rootTop(View root) {
+            int[] location = new int[2];
+            root.getLocationInWindow(location);
+            return location[1];
         }
 
         private boolean isWatchPageVisible() {
@@ -232,11 +269,11 @@ public final class VideoInfoCardPatch {
             final int secondary = (foreground & 0x00FFFFFF) | 0xA0000000;
 
             LinearLayout numbers = new LinearLayout(activity);
-            views = text(20, foreground, true);
-            TextView viewsLabel = text(13, secondary, false);
-            viewsLabel.setText(str("morphe_video_info_card_views"));
-            year = text(20, foreground, true);
-            day = text(13, secondary, false);
+            views = text(19, foreground, true);
+            TextView viewsLabel = text(12.5f, secondary, false);
+            viewsLabel.setText(isCzech() ? "Zobrazení" : str("morphe_video_info_card_views"));
+            year = text(19, foreground, true);
+            day = text(12.5f, secondary, false);
             numbers.addView(column(views, viewsLabel), new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             numbers.addView(column(year, day), new LinearLayout.LayoutParams(
@@ -258,8 +295,8 @@ public final class VideoInfoCardPatch {
             });
             channel.addView(avatar, new LinearLayout.LayoutParams(Dim.dp(36), Dim.dp(36)));
 
-            name = text(19, foreground, true);
-            subscribers = text(13, secondary, false);
+            name = text(18, foreground, true);
+            subscribers = text(12.5f, secondary, false);
             LinearLayout labels = column(name, subscribers);
             labels.setGravity(Gravity.START);
             labels.setPadding(Dim.dp(12), 0, 0, 0);
@@ -276,7 +313,7 @@ public final class VideoInfoCardPatch {
             view.setSingleLine(true);
             view.setEllipsize(TextUtils.TruncateAt.END);
             if (bold) {
-                view.setTypeface(Typeface.DEFAULT_BOLD);
+                view.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
             }
             return view;
         }
@@ -285,15 +322,30 @@ public final class VideoInfoCardPatch {
             LinearLayout column = new LinearLayout(activity);
             column.setOrientation(LinearLayout.VERTICAL);
             column.setGravity(Gravity.CENTER_HORIZONTAL);
-            column.addView(first);
-            column.addView(second);
+            column.addView(first, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            column.addView(second, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             return column;
         }
 
+        private Locale locale() {
+            return activity.getResources().getConfiguration().getLocales().get(0);
+        }
+
+        private boolean isCzech() {
+            return "cs".equals(locale().getLanguage());
+        }
+
         private void bind(Info info) {
-            Locale locale = activity.getResources().getConfiguration().getLocales().get(0);
+            Locale locale = locale();
             CompactDecimalFormat compact = CompactDecimalFormat.getInstance(
                     locale, CompactDecimalFormat.CompactStyle.SHORT);
+
+            // YouTube shows subscribers with one more digit than views, such as "85.7K".
+            CompactDecimalFormat subscriberNumber = CompactDecimalFormat.getInstance(
+                    locale, CompactDecimalFormat.CompactStyle.SHORT);
+            subscriberNumber.setMaximumSignificantDigits(3);
 
             views.setText(info.views() < 0 ? "–" : compact.format(info.views()));
 
@@ -303,13 +355,19 @@ public final class VideoInfoCardPatch {
                 day.setText("");
             } else {
                 Date value = Date.from(date.atStartOfDay(ZoneId.systemDefault()).toInstant());
-                year.setText(String.valueOf(date.getYear()));
-                day.setText(DateFormat.format(DateFormat.getBestDateTimePattern(locale, "dM"), value));
+                String yearText = String.valueOf(date.getYear());
+                CharSequence dayText = DateFormat.format(
+                        DateFormat.getBestDateTimePattern(locale, "dM"), value);
+                final boolean thisYear = date.getYear() == LocalDate.now().getYear();
+                year.setText(thisYear ? dayText : yearText);
+                day.setText(thisYear ? yearText : dayText);
             }
 
             name.setText(info.channelName() + "  ›");
             subscribers.setText(info.subscribers() < 0 ? ""
-                    : str("morphe_video_info_card_subscribers", compact.format(info.subscribers())));
+                    
+                    : isCzech() ? subscriberNumber.format(info.subscribers()) + " odběratelů"
+                    : str("morphe_video_info_card_subscribers", subscriberNumber.format(info.subscribers())));
             avatar.setImageBitmap(info.avatar());
             avatar.setTag(info.channelId());
         }

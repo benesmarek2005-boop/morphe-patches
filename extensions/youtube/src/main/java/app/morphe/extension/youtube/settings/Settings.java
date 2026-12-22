@@ -823,7 +823,7 @@ public class Settings extends SharedYouTubeSettings {
 
     // Hold gesture (Player)
     public static final BooleanSetting VIDEO_INFO_CARD = new BooleanSetting("morphe_video_info_card", TRUE, true);
-    public static final IntegerSetting VIDEO_INFO_CARD_OFFSET = new IntegerSetting("morphe_video_info_card_offset", 90, parent(VIDEO_INFO_CARD));
+    public static final IntegerSetting VIDEO_INFO_CARD_SPACING = new IntegerSetting("morphe_video_info_card_spacing", 12, parent(VIDEO_INFO_CARD));
     public static final BooleanSetting HOLD_GESTURE = new BooleanSetting("morphe_hold_gesture", FALSE, true);
     public static final BooleanSetting HOLD_GESTURE_HAPTIC_FEEDBACK = new BooleanSetting("morphe_hold_gesture_haptic_feedback", TRUE, parent(HOLD_GESTURE));
     public static final BooleanSetting HOLD_GESTURE_SPEED_SWIPE = new BooleanSetting("morphe_hold_gesture_speed_swipe", TRUE, parent(HOLD_GESTURE));

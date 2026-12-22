@@ -2870,8 +2870,8 @@ Klepnutím zde otevřete OpenRouter.ai"</string>
   <string name="morphe_youtube_builtin_search_history_does">Pozastaví nebo vymaže historii vyhledávání</string>
     <string name="morphe_video_info_card_title">Karta s informacemi o videu</string>
     <string name="morphe_video_info_card_summary">Zobrazí zhlédnutí, datum a kanál pod přehrávačem</string>
-    <string name="morphe_video_info_card_offset_title">Umístění karty</string>
-    <string name="morphe_video_info_card_offset_summary">Vzdálenost od spodní hrany přehrávače v dp</string>
+    <string name="morphe_video_info_card_spacing_title">Odsazení karty</string>
+    <string name="morphe_video_info_card_spacing_summary">Mezera mezi tlačítky a kartou v dp</string>
     <string name="morphe_video_info_card_views">Zobrazení</string>
     <string name="morphe_video_info_card_subscribers">%s odběratelů</string>
 </resources>
