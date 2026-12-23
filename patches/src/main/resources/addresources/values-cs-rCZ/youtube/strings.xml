@@ -2871,10 +2871,11 @@ Klepnutím zde otevřete OpenRouter.ai"</string>
     <string name="morphe_video_info_card_title">Karta s informacemi o videu</string>
     <string name="morphe_video_info_card_summary">Zobrazí zhlédnutí, datum a kanál pod přehrávačem</string>
     <string name="morphe_video_info_card_hide_original_title">Skrýt původní informace</string>
-    <string name="morphe_video_info_card_hide_original_summary">Skryje název, zhlédnutí a čas, které nahrazuje karta. Popis videa pak nelze otevřít</string>
+    <string name="morphe_video_info_card_hide_original_summary">Nahradí název, zhlédnutí a tlačítka kartou, která má vlastní tlačítko Stáhnout. Popis videa pak nelze otevřít</string>
     <string name="morphe_video_info_card_spacing_title">Odsazení karty</string>
     <string name="morphe_video_info_card_spacing_summary">Mezera mezi tlačítky a kartou v dp</string>
     <string name="morphe_video_info_card_views">Zobrazení</string>
+    <string name="morphe_video_info_card_download">Stáhnout</string>
     <string name="morphe_video_info_card_uploaded">Nahráno</string>
     <string name="morphe_video_info_card_subscribers">%s odběratelů</string>
 </resources>

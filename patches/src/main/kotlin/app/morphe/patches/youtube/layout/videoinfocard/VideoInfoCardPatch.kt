@@ -11,6 +11,7 @@ import app.morphe.patches.shared.misc.litho.filter.addLithoFilter
 import app.morphe.patches.shared.misc.settings.preference.InputType
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.shared.misc.settings.preference.TextPreference
+import app.morphe.patches.youtube.interaction.downloads.downloadsPatch
 import app.morphe.patches.youtube.misc.engagement.engagementPanelHookPatch
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
 import app.morphe.patches.youtube.misc.litho.filter.lithoFilterPatch
@@ -38,6 +39,7 @@ val videoInfoCardPatch = patch(
         engagementPanelHookPatch,
         videoInformationPatch,
         lithoFilterPatch,
+        downloadsPatch,
     )
 
     compatibleWith(COMPATIBILITY_YOUTUBE)

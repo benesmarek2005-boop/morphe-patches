@@ -15,6 +15,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Outline;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.icu.text.CompactDecimalFormat;
@@ -60,6 +61,7 @@ import app.morphe.extension.youtube.patches.utils.requests.ChannelSearchRoutes;
 import app.morphe.extension.youtube.settings.Settings;
 import app.morphe.extension.youtube.shared.EngagementPanel;
 import app.morphe.extension.youtube.shared.PlayerType;
+import app.morphe.extension.youtube.videoplayer.ShortsDownloadButton;
 
 /**
  * Shows the view count, upload date and channel of the video below the portrait player,
@@ -122,6 +124,17 @@ public final class VideoInfoCardPatch {
         }
     }
 
+    /**
+     * @return If the card has a Download button, which replaces the buttons below the player.
+     */
+    public static boolean replacesDownloadButton() {
+        return Settings.VIDEO_INFO_CARD.get()
+                && Settings.VIDEO_INFO_CARD_HIDE_ORIGINAL.get()
+                && !Settings.HIDE_DOWNLOAD_BUTTON.get()
+                // False if the app downloads videos itself, then its button is left as it is.
+                && DownloadsPatch.canDownloadWithoutAppButton();
+    }
+
     private static final class Card implements ViewTreeObserver.OnPreDrawListener {
         private final Activity activity;
 
@@ -131,6 +144,7 @@ public final class VideoInfoCardPatch {
         private TextView name;
         private TextView subscribers;
         private ImageView avatar;
+        private View download;
         private View player;
 
         /** Video that was last requested. */
@@ -191,6 +205,11 @@ public final class VideoInfoCardPatch {
                 shownInfo = info;
             }
 
+            final int downloadVisibility = replacesDownloadButton() ? View.VISIBLE : View.GONE;
+            if (download.getVisibility() != downloadVisibility) {
+                download.setVisibility(downloadVisibility);
+            }
+
             float top = contentBottom(playerView) - rootTop(root)
                     + Dim.dp(Settings.VIDEO_INFO_CARD_SPACING.get());
             if (layout.getTranslationY() != top) {
@@ -228,7 +247,11 @@ public final class VideoInfoCardPatch {
                 }
             }
 
-            return bottom > playerBottom ? bottom : playerBottom + Dim.dp(ROWS_FALLBACK_HEIGHT_DP);
+            if (bottom > playerBottom) {
+                return bottom;
+            }
+            // No rows are left if the card replaces all of them.
+            return replacesDownloadButton() ? playerBottom : playerBottom + Dim.dp(ROWS_FALLBACK_HEIGHT_DP);
         }
 
         private int rootTop(View root) {
@@ -304,9 +327,7 @@ public final class VideoInfoCardPatch {
             LinearLayout channel = new LinearLayout(activity);
             channel.setGravity(Gravity.CENTER_VERTICAL);
             channel.setPadding(Dim.dp(12), Dim.dp(10), Dim.dp(16), Dim.dp(10));
-            channel.setBackground(new RippleDrawable(
-                    ColorStateList.valueOf((foreground & 0x00FFFFFF) | 0x30000000),
-                    rounded(foreground), null));
+            channel.setBackground(pressable(foreground));
 
             avatar = new ImageView(activity);
             avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -336,6 +357,55 @@ public final class VideoInfoCardPatch {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             channelParams.topMargin = Dim.dp(8);
             layout.addView(channel, channelParams);
+
+            download = createDownloadButton(foreground);
+            LinearLayout.LayoutParams downloadParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            downloadParams.topMargin = Dim.dp(8);
+            layout.addView(download, downloadParams);
+        }
+
+        /** A tile of the same size as the channel tile. */
+        private View createDownloadButton(int foreground) {
+            LinearLayout button = new LinearLayout(activity);
+            button.setGravity(Gravity.CENTER_VERTICAL);
+            button.setPadding(Dim.dp(12), Dim.dp(10), Dim.dp(16), Dim.dp(10));
+            button.setBackground(pressable(foreground));
+
+            ImageView icon = new ImageView(activity);
+            icon.setScaleType(ImageView.ScaleType.CENTER);
+            Drawable drawable = ResourceUtils.getDrawable(ShortsDownloadButton.DOWNLOAD_ICON);
+            if (drawable != null) {
+                drawable = drawable.mutate();
+                drawable.setTint(foreground);
+                icon.setImageDrawable(drawable);
+            }
+            button.addView(icon, new LinearLayout.LayoutParams(Dim.dp(40), Dim.dp(40)));
+
+            TextView label = text(16, foreground, Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            label.setText(isCzech() ? "Stáhnout" : str("morphe_video_info_card_download"));
+            label.setPadding(Dim.dp(12), 0, 0, 0);
+            button.addView(label);
+
+            button.setOnClickListener(view -> download());
+            return button;
+        }
+
+        private void download() {
+            try {
+                String videoId = VideoInformation.getVideoId();
+                if (!videoId.isEmpty()) {
+                    DownloadsPatch.downloadVideoWithoutAppButton(videoId);
+                }
+            } catch (Exception ex) {
+                Logger.printException(() -> "download failure", ex);
+            }
+        }
+
+        private RippleDrawable pressable(int foreground) {
+            return new RippleDrawable(
+                    ColorStateList.valueOf((foreground & 0x00FFFFFF) | 0x30000000),
+                    rounded(foreground), null);
         }
 
         private TextView text(float sizeSp, int color, Typeface typeface) {
