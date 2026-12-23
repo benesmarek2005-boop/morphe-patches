@@ -1,25 +1,92 @@
 name: Build video info card
 
+# Builds the latest release of Morphe Patches with the video info card, and publishes it
+# as a patch source that Morphe Manager can update.
 on:
+  schedule:
+    - cron: '17 */6 * * *'
   workflow_dispatch:
+
+concurrency: video-info-card
 
 jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       packages: read
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Find the latest Morphe release
+        id: release
+        run: |
+          upstream=$(gh api repos/MorpheApp/morphe-patches/releases/latest --jq .tag_name)
+          card=$( (cat .github/video_info_card/apply.py .github/workflows/video_info_card.yml
+                   cat extensions/youtube/src/main/java/app/morphe/extension/youtube/patches/VideoInfoCardPatch.java
+                   cat extensions/youtube/src/main/java/app/morphe/extension/youtube/patches/components/VideoInfoCardFilter.java
+                   cat patches/src/main/kotlin/app/morphe/patches/youtube/layout/videoinfocard/VideoInfoCardPatch.kt
+                   grep -h ' VIDEO_INFO_CARD' extensions/youtube/src/main/java/app/morphe/extension/youtube/settings/Settings.java
+                   grep -h 'name="morphe_video_info_card_' patches/src/main/resources/addresources/values*/youtube/strings.xml
+                  ) | sha1sum | cut -c1-7)
+          tag="card-$upstream-$card"
+          echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${upstream#v}.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          if grep -q "/$tag/" patches-bundle.json; then
+            echo "Already built: $tag"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.release.outputs.build
+        with:
+          repository: MorpheApp/morphe-patches
+          ref: ${{ steps.release.outputs.upstream }}
+          path: upstream
+
+      - name: Add the video info card
+        if: steps.release.outputs.build
+        run: python3 .github/video_info_card/apply.py upstream
+
       - uses: actions/setup-java@v6
+        if: steps.release.outputs.build
         with:
           distribution: temurin
           java-version: '21'
-      - run: chmod +x gradlew
-      - run: ./gradlew :patches:buildAndroid -PpatchesName="Video Info Card Build" --no-daemon
-      - uses: actions/upload-artifact@v7
-        with:
-          name: patches
-          path: patches/build/libs/*.mpp
+
+      - name: Build
+        if: steps.release.outputs.build
+        working-directory: upstream
+        run: |
+          chmod +x gradlew
+          ./gradlew :patches:buildAndroid -PpatchesName="Video Info Card Build" -Pversion=${{ steps.release.outputs.version }} --no-daemon
+
+      - name: Publish
+        if: steps.release.outputs.build
+        env:
+          UPSTREAM: ${{ steps.release.outputs.upstream }}
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          file=$(ls upstream/patches/build/libs/*.mpp)
+          notes="Morphe Patches $UPSTREAM with the video info card."
+          # Left over if an earlier run failed after creating the release.
+          gh release delete "$TAG" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create "$TAG" "$file" -R "$GITHUB_REPOSITORY" --title "$VERSION" --notes "$notes"
+
+          # Morphe Manager reads this file from the main branch.
+          jq -n --arg version "$VERSION" --arg notes "$notes" \
+            --arg created "$(date -u +%Y-%m-%dT%H:%M:%S)" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$(basename "$file")" \
+            '{created_at: $created, description: $notes, version: $version, download_url: $url}' \
+            > patches-bundle.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: Publish $VERSION [skip ci]" patches-bundle.json
+          git pull --rebase
+          git push
