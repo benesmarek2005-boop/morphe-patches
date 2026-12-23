@@ -83,6 +83,8 @@ public final class VideoInfoCardPatch {
     /** Used if the rows are not found. */
     private static final int ROWS_FALLBACK_HEIGHT_DP = 120;
 
+    private static final int TILE_HEIGHT_DP = 68;
+
     private static final long REFRESH_AFTER_MS = 60_000;
 
     private static final Route.CompiledRoute GET_WATCH_PAGE = new Route(
@@ -325,8 +327,10 @@ public final class VideoInfoCardPatch {
             layout.addView(numbers);
 
             LinearLayout channel = new LinearLayout(activity);
-            channel.setGravity(Gravity.CENTER_VERTICAL);
-            channel.setPadding(Dim.dp(12), Dim.dp(10), Dim.dp(16), Dim.dp(10));
+            channel.setOrientation(LinearLayout.VERTICAL);
+            channel.setGravity(Gravity.CENTER);
+            channel.setPadding(Dim.dp(8), Dim.dp(10), Dim.dp(8), Dim.dp(10));
+            channel.setMinimumHeight(Dim.dp(TILE_HEIGHT_DP));
             channel.setBackground(pressable(foreground));
 
             avatar = new ImageView(activity);
@@ -338,54 +342,59 @@ public final class VideoInfoCardPatch {
                     outline.setOval(0, 0, view.getWidth(), view.getHeight());
                 }
             });
-            channel.addView(avatar, new LinearLayout.LayoutParams(Dim.dp(40), Dim.dp(40)));
-
+            LinearLayout title = new LinearLayout(activity);
+            title.setGravity(Gravity.CENTER_VERTICAL);
+            title.addView(avatar, new LinearLayout.LayoutParams(Dim.dp(24), Dim.dp(24)));
             name = text(16, foreground, Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            name.setPadding(Dim.dp(8), 0, 0, 0);
+            title.addView(name);
             subscribers = text(12, secondary, Typeface.DEFAULT);
-            LinearLayout labels = column(name, subscribers);
-            labels.setGravity(Gravity.START);
-            labels.setPadding(Dim.dp(12), 0, Dim.dp(12), 0);
-            channel.addView(labels, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
-            TextView chevron = text(22, secondary, Typeface.DEFAULT);
-            chevron.setText("›");
-            channel.addView(chevron);
-
+            channel.addView(title, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            channel.addView(subscribers, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             channel.setOnClickListener(view -> openChannel());
-            LinearLayout.LayoutParams channelParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            channelParams.topMargin = Dim.dp(8);
-            layout.addView(channel, channelParams);
 
-            download = createDownloadButton(foreground);
+            download = createDownloadButton(foreground, secondary);
+
+            LinearLayout actions = new LinearLayout(activity);
+            actions.addView(channel, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+            // Only the Download button has a margin, so the channel fills the row without it.
             LinearLayout.LayoutParams downloadParams = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+            downloadParams.leftMargin = Dim.dp(8);
+            actions.addView(download, downloadParams);
+
+            LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            downloadParams.topMargin = Dim.dp(8);
-            layout.addView(download, downloadParams);
+            actionsParams.topMargin = Dim.dp(8);
+            layout.addView(actions, actionsParams);
         }
 
-        /** A tile of the same size as the channel tile. */
-        private View createDownloadButton(int foreground) {
+        /** A tile with the icon in place of the number and the text in place of its label. */
+        private View createDownloadButton(int foreground, int secondary) {
             LinearLayout button = new LinearLayout(activity);
-            button.setGravity(Gravity.CENTER_VERTICAL);
-            button.setPadding(Dim.dp(12), Dim.dp(10), Dim.dp(16), Dim.dp(10));
+            button.setOrientation(LinearLayout.VERTICAL);
+            button.setGravity(Gravity.CENTER);
+            button.setPadding(Dim.dp(8), Dim.dp(10), Dim.dp(8), Dim.dp(10));
+            button.setMinimumHeight(Dim.dp(TILE_HEIGHT_DP));
             button.setBackground(pressable(foreground));
 
             ImageView icon = new ImageView(activity);
-            icon.setScaleType(ImageView.ScaleType.CENTER);
             Drawable drawable = ResourceUtils.getDrawable(ShortsDownloadButton.DOWNLOAD_ICON);
             if (drawable != null) {
                 drawable = drawable.mutate();
                 drawable.setTint(foreground);
                 icon.setImageDrawable(drawable);
             }
-            button.addView(icon, new LinearLayout.LayoutParams(Dim.dp(40), Dim.dp(40)));
+            button.addView(icon, new LinearLayout.LayoutParams(Dim.dp(24), Dim.dp(24)));
 
-            TextView label = text(16, foreground, Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            TextView label = text(12, secondary, Typeface.DEFAULT);
             label.setText(isCzech() ? "Stáhnout" : str("morphe_video_info_card_download"));
-            label.setPadding(Dim.dp(12), 0, 0, 0);
-            button.addView(label);
+            button.addView(label, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             button.setOnClickListener(view -> download());
             return button;
@@ -429,6 +438,7 @@ public final class VideoInfoCardPatch {
         private LinearLayout tile(TextView value, TextView label, int foreground) {
             LinearLayout tile = column(value, label);
             tile.setPadding(Dim.dp(8), Dim.dp(10), Dim.dp(8), Dim.dp(10));
+            tile.setMinimumHeight(Dim.dp(TILE_HEIGHT_DP));
             tile.setBackground(rounded(foreground));
             return tile;
         }
