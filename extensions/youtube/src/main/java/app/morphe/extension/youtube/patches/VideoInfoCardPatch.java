@@ -16,6 +16,7 @@ import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.icu.text.CompactDecimalFormat;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -67,7 +68,11 @@ import app.morphe.extension.youtube.shared.PlayerType;
 @SuppressWarnings("unused")
 public final class VideoInfoCardPatch {
 
-    private record Info(long views, @Nullable LocalDate date, String channelName,
+    /** Age of a video published less than a day ago, such as 42 and "m". */
+    private record Age(String number, String unit) {
+    }
+
+    private record Info(long views, @Nullable LocalDate date, @Nullable Age age, String channelName,
                         String channelId, long subscribers, @Nullable Bitmap avatar) {
     }
 
@@ -75,6 +80,8 @@ public final class VideoInfoCardPatch {
     private static final int ROWS_MAX_HEIGHT_DP = 200;
     /** Used if the rows are not found. */
     private static final int ROWS_FALLBACK_HEIGHT_DP = 120;
+
+    private static final long REFRESH_AFTER_MS = 60_000;
 
     private static final Route.CompiledRoute GET_WATCH_PAGE = new Route(
             Route.Method.POST,
@@ -85,6 +92,8 @@ public final class VideoInfoCardPatch {
                     ",contents.twoColumnWatchNextResults.results.results.contents" +
                     ".videoPrimaryInfoRenderer.dateText" +
                     ",contents.twoColumnWatchNextResults.results.results.contents" +
+                    ".videoPrimaryInfoRenderer.relativeDateText" +
+                    ",contents.twoColumnWatchNextResults.results.results.contents" +
                     ".videoSecondaryInfoRenderer.owner"
     ).compile();
 
@@ -92,6 +101,7 @@ public final class VideoInfoCardPatch {
      * The request is made in English, so these match regardless of the language of the app.
      */
     private static final Pattern DATE_PATTERN = Pattern.compile("[A-Z][a-z]{2} \\d{1,2}, \\d{4}");
+    private static final Pattern AGE_PATTERN = Pattern.compile("(\\d+) (second|minute|hour)s? ago");
     private static final Pattern COUNT_PATTERN = Pattern.compile("([\\d.]+)\\s*([KMB]?)");
 
     private static final Map<String, Info> cache = Utils.createSizeRestrictedMap(50);
@@ -126,8 +136,9 @@ public final class VideoInfoCardPatch {
 
         /** Video that was last requested. */
         private String requestedId = "";
-        /** Video that the card currently shows. */
-        private String shownId = "";
+        private long requestedAt;
+        /** Data that the card currently shows. */
+        private Info shownInfo;
 
         Card(Activity activity) {
             this.activity = activity;
@@ -150,8 +161,11 @@ public final class VideoInfoCardPatch {
                 return;
             }
 
-            if (!videoId.equals(requestedId)) {
+            final boolean hidden = layout == null || layout.getVisibility() != View.VISIBLE;
+            final long now = SystemClock.elapsedRealtime();
+            if (!videoId.equals(requestedId) || (hidden && now - requestedAt > REFRESH_AFTER_MS)) {
                 requestedId = videoId;
+                requestedAt = now;
                 fetch(videoId);
             }
 
@@ -173,9 +187,9 @@ public final class VideoInfoCardPatch {
                 root.addView(layout, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
             }
-            if (!videoId.equals(shownId)) {
+            if (info != shownInfo) {
                 bind(info);
-                shownId = videoId;
+                shownInfo = info;
             }
 
             float top = contentBottom(playerView) - rootTop(root)
@@ -248,9 +262,6 @@ public final class VideoInfoCardPatch {
         }
 
         private void fetch(String videoId) {
-            if (cache.containsKey(videoId)) {
-                return;
-            }
             Utils.runOnBackgroundThread(() -> {
                 Info info = request(videoId);
                 if (info == null) {
@@ -353,7 +364,11 @@ public final class VideoInfoCardPatch {
             views.setText(info.views() < 0 ? "–" : compact.format(truncate(info.views())));
 
             LocalDate date = info.date();
-            if (date == null) {
+            Age age = info.age();
+            if (age != null) {
+                year.setText(age.number() + " " + age.unit());
+                day.setText(isCzech() ? "Před" : "Ago");
+            } else if (date == null) {
                 year.setText("–");
                 day.setText("");
             } else {
@@ -446,6 +461,13 @@ public final class VideoInfoCardPatch {
                         DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US));
             }
 
+            Age age = null;
+            Matcher ageMatcher = AGE_PATTERN.matcher(text(primary.optJSONObject("relativeDateText")));
+            if (ageMatcher.find()) {
+                String unit = ageMatcher.group(2);
+                age = new Age(ageMatcher.group(1), "hour".equals(unit) ? "h" : unit.substring(0, 1));
+            }
+
             String channelId = "";
             JSONObject endpoint = owner.optJSONObject("navigationEndpoint");
             if (endpoint != null) {
@@ -464,7 +486,7 @@ public final class VideoInfoCardPatch {
                 }
             }
 
-            return new Info(views, date, name, channelId,
+            return new Info(views, date, age, name, channelId,
                     parseCount(text(owner.optJSONObject("subscriberCountText"))),
                     loadAvatar(owner.optJSONObject("thumbnail")));
         } catch (Exception ex) {
