@@ -3076,8 +3076,11 @@ Tap here to open OpenRouter.ai"</string>
     <string name="morphe_youtube_builtin_search_history_does">Pauses or clears your search history</string>
     <string name="morphe_video_info_card_title">Video info card</string>
     <string name="morphe_video_info_card_summary">Shows views, upload date and channel below the portrait player</string>
+    <string name="morphe_video_info_card_hide_original_title">Hide original video info</string>
+    <string name="morphe_video_info_card_hide_original_summary">Hides the title, view count and upload time that the card replaces. The description cannot be opened while hidden</string>
     <string name="morphe_video_info_card_spacing_title">Video info card spacing</string>
     <string name="morphe_video_info_card_spacing_summary">Gap between the buttons and the card in dp</string>
     <string name="morphe_video_info_card_views">Views</string>
+    <string name="morphe_video_info_card_uploaded">Uploaded</string>
     <string name="morphe_video_info_card_subscribers">%s subscribers</string>
 </resources>

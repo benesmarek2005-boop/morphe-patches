@@ -9,19 +9,19 @@ import static app.morphe.extension.shared.StringRef.str;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Outline;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.icu.text.CompactDecimalFormat;
 import android.net.Uri;
 import android.os.SystemClock;
-import android.text.SpannableString;
-import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
-import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -127,8 +127,7 @@ public final class VideoInfoCardPatch {
 
         private LinearLayout layout;
         private TextView views;
-        private TextView year;
-        private TextView day;
+        private TextView uploaded;
         private TextView name;
         private TextView subscribers;
         private ImageView avatar;
@@ -278,25 +277,36 @@ public final class VideoInfoCardPatch {
         private void createLayout() {
             layout = new LinearLayout(activity);
             layout.setOrientation(LinearLayout.VERTICAL);
+            // Same side margins as the buttons above the card.
+            layout.setPadding(Dim.dp(20), 0, Dim.dp(20), 0);
 
             final int foreground = ThemeUtils.getAppForegroundColor();
             final int secondary = (foreground & 0x00FFFFFF) | 0xA0000000;
 
             LinearLayout numbers = new LinearLayout(activity);
-            views = text(18, foreground, true);
-            TextView viewsLabel = text(12, secondary, false);
+            views = text(20, foreground, Typeface.DEFAULT_BOLD);
+            TextView viewsLabel = text(12, secondary, Typeface.DEFAULT);
             viewsLabel.setText(isCzech() ? "Zobrazení" : str("morphe_video_info_card_views"));
-            year = text(18, foreground, true);
-            day = text(12, secondary, false);
-            numbers.addView(column(views, viewsLabel), new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            numbers.addView(column(year, day), new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            uploaded = text(20, foreground, Typeface.DEFAULT_BOLD);
+            TextView uploadedLabel = text(12, secondary, Typeface.DEFAULT);
+            uploadedLabel.setText(isCzech() ? "Nahráno" : str("morphe_video_info_card_uploaded"));
+
+            LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+            first.rightMargin = Dim.dp(4);
+            LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+            second.leftMargin = Dim.dp(4);
+            numbers.addView(tile(views, viewsLabel, foreground), first);
+            numbers.addView(tile(uploaded, uploadedLabel, foreground), second);
             layout.addView(numbers);
 
             LinearLayout channel = new LinearLayout(activity);
             channel.setGravity(Gravity.CENTER_VERTICAL);
-            channel.setPadding(Dim.dp(16), Dim.dp(32), Dim.dp(16), Dim.dp(8));
+            channel.setPadding(Dim.dp(12), Dim.dp(10), Dim.dp(16), Dim.dp(10));
+            channel.setBackground(new RippleDrawable(
+                    ColorStateList.valueOf((foreground & 0x00FFFFFF) | 0x30000000),
+                    rounded(foreground), null));
 
             avatar = new ImageView(activity);
             avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -307,29 +317,50 @@ public final class VideoInfoCardPatch {
                     outline.setOval(0, 0, view.getWidth(), view.getHeight());
                 }
             });
-            channel.addView(avatar, new LinearLayout.LayoutParams(Dim.dp(36), Dim.dp(36)));
+            channel.addView(avatar, new LinearLayout.LayoutParams(Dim.dp(40), Dim.dp(40)));
 
-            name = text(18, foreground, true);
-            subscribers = text(12, secondary, false);
+            name = text(16, foreground, Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            subscribers = text(12, secondary, Typeface.DEFAULT);
             LinearLayout labels = column(name, subscribers);
             labels.setGravity(Gravity.START);
-            labels.setPadding(Dim.dp(12), 0, 0, 0);
-            channel.addView(labels);
+            labels.setPadding(Dim.dp(12), 0, Dim.dp(12), 0);
+            channel.addView(labels, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+            TextView chevron = text(22, secondary, Typeface.DEFAULT);
+            chevron.setText("›");
+            channel.addView(chevron);
 
             channel.setOnClickListener(view -> openChannel());
-            layout.addView(channel);
+            LinearLayout.LayoutParams channelParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            channelParams.topMargin = Dim.dp(8);
+            layout.addView(channel, channelParams);
         }
 
-        private TextView text(float sizeSp, int color, boolean bold) {
+        private TextView text(float sizeSp, int color, Typeface typeface) {
             TextView view = new TextView(activity);
             view.setTextSize(sizeSp);
             view.setTextColor(color);
             view.setSingleLine(true);
             view.setEllipsize(TextUtils.TruncateAt.END);
-            if (bold) {
-                view.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
-            }
+            view.setTypeface(typeface);
             return view;
+        }
+
+        /** Background of the tiles, as faint as the background of the buttons above the card. */
+        private GradientDrawable rounded(int foreground) {
+            GradientDrawable background = new GradientDrawable();
+            background.setColor((foreground & 0x00FFFFFF) | 0x1A000000);
+            background.setCornerRadius(Dim.dp(16));
+            return background;
+        }
+
+        private LinearLayout tile(TextView value, TextView label, int foreground) {
+            LinearLayout tile = column(value, label);
+            tile.setPadding(Dim.dp(8), Dim.dp(10), Dim.dp(8), Dim.dp(10));
+            tile.setBackground(rounded(foreground));
+            return tile;
         }
 
         private LinearLayout column(TextView first, TextView second) {
@@ -366,27 +397,19 @@ public final class VideoInfoCardPatch {
             LocalDate date = info.date();
             Age age = info.age();
             if (age != null) {
-                year.setText(age.number() + " " + age.unit());
-                day.setText(isCzech() ? "Před" : "Ago");
+                uploaded.setText(isCzech()
+                        ? "před " + age.number() + " " + ("m".equals(age.unit()) ? "min" : age.unit())
+                        : age.number() + " " + age.unit() + " ago");
             } else if (date == null) {
-                year.setText("–");
-                day.setText("");
+                uploaded.setText("–");
             } else {
                 Date value = Date.from(date.atStartOfDay(ZoneId.systemDefault()).toInstant());
-                String yearText = String.valueOf(date.getYear());
-                CharSequence dayText = DateFormat.format(
-                        DateFormat.getBestDateTimePattern(locale, "dM"), value);
-                final boolean thisYear = date.getYear() == LocalDate.now().getYear();
-                year.setText(thisYear ? dayText : yearText);
-                day.setText(thisYear ? yearText : dayText);
+                uploaded.setText(DateFormat.format(
+                        DateFormat.getBestDateTimePattern(locale, "dMyyyy"), value));
             }
 
-            SpannableString channelName = new SpannableString(info.channelName() + "  ›");
-            channelName.setSpan(new ForegroundColorSpan(subscribers.getCurrentTextColor()),
-                    channelName.length() - 1, channelName.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            name.setText(channelName);
+            name.setText(info.channelName());
             subscribers.setText(info.subscribers() < 0 ? ""
-                    
                     : isCzech() ? subscriberNumber.format(info.subscribers()) + " odběratelů"
                     : str("morphe_video_info_card_subscribers", subscriberNumber.format(info.subscribers())));
             avatar.setImageBitmap(info.avatar());
