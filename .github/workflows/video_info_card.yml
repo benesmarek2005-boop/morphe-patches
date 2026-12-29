@@ -1,7 +1,10 @@
 name: Build video info card
 
-# Builds the latest release of Morphe Patches with the video info card, and publishes it
-# as a patch source that Morphe Manager can update.
+# Builds Morphe Patches with the video info card, and publishes it as a patch source that
+# Morphe Manager can update. There are two channels, like in Morphe Patches:
+#   stable: the latest release, published in patches-bundle.json of the main branch
+#   dev:    the latest pre-release, published in patches-bundle.json of the dev branch, which
+#           Morphe Manager reads if pre-releases are turned on for the source
 on:
   schedule:
     - cron: '17 */6 * * *'
@@ -11,20 +14,44 @@ concurrency: video-info-card
 
 jobs:
   build:
+    name: Build ${{ matrix.channel }}
     runs-on: ubuntu-latest
+    strategy:
+      # A pre-release the card can't be built with must not stop the stable build.
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - channel: stable
+            branch: main
+          - channel: dev
+            branch: dev
     permissions:
       contents: write
       packages: read
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CHANNEL: ${{ matrix.channel }}
+      BRANCH: ${{ matrix.branch }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: main
 
       - name: Find the latest Morphe release
         id: release
         run: |
-          upstream=$(gh api repos/MorpheApp/morphe-patches/releases/latest --jq .tag_name)
+          if [ "$CHANNEL" = dev ]; then
+            # The file Morphe Manager itself finds pre-releases with.
+            upstream=v$(curl -fsSL --retry 3 https://raw.githubusercontent.com/MorpheApp/morphe-patches/dev/patches-bundle.json | jq -er .version)
+            case "$upstream" in
+              *-*) ;;
+              *) echo "$upstream is not a pre-release, the stable channel builds it"; exit 0 ;;
+            esac
+          else
+            upstream=$(gh api repos/MorpheApp/morphe-patches/releases/latest --jq .tag_name)
+          fi
           card=$( (cat .github/video_info_card/apply.py .github/workflows/video_info_card.yml
                    cat extensions/youtube/src/main/java/app/morphe/extension/youtube/patches/VideoInfoCardPatch.java
                    cat extensions/youtube/src/main/java/app/morphe/extension/youtube/patches/components/VideoInfoCardFilter.java
@@ -36,7 +63,9 @@ jobs:
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${upstream#v}.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
-          if grep -q "/$tag/" patches-bundle.json; then
+          # The dev branch does not exist before the first pre-release is published.
+          published=$(git fetch -q --depth 1 origin "refs/heads/$BRANCH" && git show FETCH_HEAD:patches-bundle.json || true)
+          if grep -qF "/$tag/" <<< "$published"; then
             echo "Already built: $tag"
           else
             echo "build=true" >> "$GITHUB_OUTPUT"
@@ -62,9 +91,11 @@ jobs:
       - name: Build
         if: steps.release.outputs.build
         working-directory: upstream
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           chmod +x gradlew
-          ./gradlew :patches:buildAndroid -PpatchesName="Video Info Card Build" -Pversion=${{ steps.release.outputs.version }} --no-daemon
+          ./gradlew :patches:buildAndroid -PpatchesName="Video Info Card Build" -Pversion="$VERSION" --no-daemon
 
       - name: Publish
         if: steps.release.outputs.build
@@ -75,18 +106,32 @@ jobs:
         run: |
           file=$(ls upstream/patches/build/libs/*.mpp)
           notes="Morphe Patches $UPSTREAM with the video info card."
+          flags=()
+          if [ "$CHANNEL" = dev ]; then flags+=(--prerelease); fi
           # Left over if an earlier run failed after creating the release.
           gh release delete "$TAG" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
-          gh release create "$TAG" "$file" -R "$GITHUB_REPOSITORY" --title "$VERSION" --notes "$notes"
+          gh release create "$TAG" "$file" -R "$GITHUB_REPOSITORY" --title "$VERSION" --notes "$notes" "${flags[@]}"
 
-          # Morphe Manager reads this file from the main branch.
           jq -n --arg version "$VERSION" --arg notes "$notes" \
             --arg created "$(date -u +%Y-%m-%dT%H:%M:%S)" \
             --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$(basename "$file")" \
             '{created_at: $created, description: $notes, version: $version, download_url: $url}' \
-            > patches-bundle.json
+            > "$RUNNER_TEMP/patches-bundle.json"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore: Publish $VERSION [skip ci]" patches-bundle.json
-          git pull --rebase
-          git push
+
+          if [ "$CHANNEL" = dev ]; then
+            # The dev branch holds nothing but this file. The commit is made without a checkout,
+            # and creates the branch the first time.
+            blob=$(git hash-object -w "$RUNNER_TEMP/patches-bundle.json")
+            tree=$(printf '100644 blob %s\tpatches-bundle.json\n' "$blob" | git mktree)
+            parent=()
+            if git fetch -q --depth 1 origin "refs/heads/$BRANCH"; then parent=(-p "$(git rev-parse FETCH_HEAD)"); fi
+            commit=$(git commit-tree "$tree" "${parent[@]}" -m "chore: Publish $VERSION [skip ci]")
+            git push origin "$commit:refs/heads/$BRANCH"
+          else
+            cp "$RUNNER_TEMP/patches-bundle.json" patches-bundle.json
+            git commit -m "chore: Publish $VERSION [skip ci]" patches-bundle.json
+            git pull --rebase
+            git push
+          fi
